@@ -100,6 +100,54 @@ def is_honeypot(candidate, current_date=datetime(2026, 6, 17)):
 
     return False, ""
 
+def get_behavioral_multiplier(signals, current_date=datetime(2026, 6, 17)):
+    """
+    Compute behavioral multiplier scoring based on platform signals.
+    """
+    if not signals:
+        return 1.0
+
+    # 1. Recruiter Response Rate
+    response_rate = signals.get("recruiter_response_rate", 1.0)
+    response_mult = 0.5 + 0.5 * response_rate
+
+    # 2. Activity Recency
+    active_date_str = signals.get("last_active_date")
+    activity_mult = 1.0
+    if active_date_str:
+        try:
+            active_date = datetime.strptime(active_date_str, "%Y-%m-%d")
+            elapsed_days = (current_date - active_date).days
+            if elapsed_days > 180:
+                activity_mult = 0.5
+            elif elapsed_days > 90:
+                activity_mult = 0.8
+        except ValueError:
+            pass
+
+    # 3. Open to Work Flag
+    open_to_work = signals.get("open_to_work_flag", False)
+    otw_mult = 1.1 if open_to_work else 0.9
+
+    # 4. Notice Period
+    notice_days = signals.get("notice_period_days", 60)
+    if notice_days <= 30:
+        notice_mult = 1.1
+    elif notice_days > 90:
+        notice_mult = 0.7
+    else:
+        notice_mult = 0.9
+
+    # 5. Platform Trust (verified phone & email)
+    verified = signals.get("verified_email", False) and signals.get("verified_phone", False)
+    trust_mult = 1.05 if verified else 0.95
+
+    # 6. Profile Completeness
+    completeness = signals.get("profile_completeness_score", 100)
+    comp_mult = 0.9 + 0.1 * (completeness / 100.0)
+
+    return response_mult * activity_mult * otw_mult * notice_mult * trust_mult * comp_mult
+
 def process_candidates(candidates_path, model_path):
     print(f"Opening candidate stream from: {candidates_path}")
     
@@ -178,16 +226,23 @@ def process_candidates(candidates_path, model_path):
     print("Computing similarity scores...")
     similarities = F.cosine_similarity(candidate_embeddings, jd_embedding.unsqueeze(0), dim=1).cpu().tolist()
     
-    # Print the top 5 matches
-    ranked = list(zip(survived_candidates, similarities))
+    # Combine scores with behavioral multiplier
+    final_scores = []
+    for idx, candidate in enumerate(survived_candidates):
+        sim_score = similarities[idx]
+        signals = candidate.get("redrob_signals", {})
+        multiplier = get_behavioral_multiplier(signals)
+        final_scores.append(sim_score * multiplier)
+        
+    ranked = list(zip(survived_candidates, final_scores))
     ranked.sort(key=lambda x: -x[1])
     
-    print("\nTop 5 matches based on raw semantic similarity:")
+    print("\nTop 5 matches after behavioral multiplier scoring:")
     for idx, (cand, score) in enumerate(ranked[:5], 1):
-        print(f"{idx}. ID: {cand['candidate_id']} - Title: {cand['profile'].get('current_title')} - Score: {score:.4f}")
+        print(f"{idx}. ID: {cand['candidate_id']} - Title: {cand['profile'].get('current_title')} - Final Score: {score:.4f}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Semantic Similarity Phase")
+    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Behavioral Scoring Phase")
     parser.add_argument(
         "--candidates",
         type=str,
