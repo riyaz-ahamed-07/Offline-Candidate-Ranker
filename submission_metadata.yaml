@@ -1,0 +1,65 @@
+# Redrob Hackathon — Submission Metadata
+# The fields here should match what you submit via the portal at upload time.
+
+# ============================================================================
+# Team identity
+# ============================================================================
+team_name: "your-team-name-here"  # TODO: Fill in your registered team name
+
+primary_contact:
+  name: "Full Name"               # TODO: Fill in primary contact name
+  email: "primary@example.com"    # TODO: Fill in primary contact email
+  phone: "+91-XXXXXXXXXX"         # TODO: Fill in primary contact phone
+
+team_members:
+  - name: "Full Name"             # TODO: List all team members
+    email: "primary@example.com"
+    role: "ML Engineer"
+
+# ============================================================================
+# Code and reproducibility
+# ============================================================================
+github_repo: "https://github.com/YOUR_USERNAME/YOUR_REPO" # TODO: Fill in your git repo URL
+sandbox_link: "https://huggingface.co/spaces/YOUR_USERNAME/redrob-ranker" # TODO: Fill in your sandbox demo link
+
+reproduce_command: "python rank.py --candidates ./candidates.jsonl --out ./submission.csv"
+
+# ============================================================================
+# Compute environment
+# ============================================================================
+compute:
+  platform: "Local PC / Docker Sandbox"
+  cpu_cores: 8
+  ram_gb: 16
+  python_version: "3.11.4"
+  os: "Windows / Linux"
+  uses_gpu_for_inference: false
+  has_network_during_ranking: false
+  pre_computation_required: false
+  pre_computation_time_minutes: 0
+
+# ============================================================================
+# AI tools declaration
+# ============================================================================
+ai_tools_used:
+  - "Claude"
+  - "Cursor"
+
+ai_usage_summary: |
+  Used Claude for architectural system design, writing the Python pipeline components, and setting up optimization layers. No candidate data was sent to any external APIs.
+
+# ============================================================================
+# Approach summary
+# ============================================================================
+methodology_summary: |
+  An offline, 6-phase stream ingestion, filtering, and scoring pipeline. Ingestion streams data line-by-line using standard Python libraries to stay under 50MB RAM. Hard filters immediately drop irrelevant titles and service-only consulting histories. A programmatic honeypot filter identifies and discards synthetically impossible profiles. Local SentenceTransformer (all-MiniLM-L6-v2) computes semantic similarity against the Job Description, which is then multiplied by behavioral signals (recruiter response rate, notice period, active status).
+
+# ============================================================================
+# Declarations
+# ============================================================================
+declarations:
+  read_submission_spec: true
+  code_is_original_work: true
+  no_collusion: true
+  honeypot_check_done: true
+  reproduction_tested: true
