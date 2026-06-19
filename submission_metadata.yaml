@@ -4,23 +4,26 @@
 # ============================================================================
 # Team identity
 # ============================================================================
-team_name: "your-team-name-here"  # TODO: Fill in your registered team name
+team_name: "Code Huntrix"
 
 primary_contact:
-  name: "Full Name"               # TODO: Fill in primary contact name
-  email: "primary@example.com"    # TODO: Fill in primary contact email
-  phone: "+91-XXXXXXXXXX"         # TODO: Fill in primary contact phone
+  name: "Mohamed Riyaz Ahamed"
+  email: "riyazahamedff@gmail.com"
+  phone: "+91-8939247622"
 
 team_members:
-  - name: "Full Name"             # TODO: List all team members
-    email: "primary@example.com"
+  - name: "Mohamed Riyaz Ahamed"
+    email: "riyazahamedff@gmail.com"
+    role: "ML Engineer"
+  - name: "Ramitha Chowdary S"
+    email: "ramithachowdary433@gmail.com"
     role: "ML Engineer"
 
 # ============================================================================
 # Code and reproducibility
 # ============================================================================
-github_repo: "https://github.com/YOUR_USERNAME/YOUR_REPO" # TODO: Fill in your git repo URL
-sandbox_link: "https://huggingface.co/spaces/YOUR_USERNAME/redrob-ranker" # TODO: Fill in your sandbox demo link
+github_repo: "https://github.com/riyaz-ahamed-07/Offline-Candidate-Ranker"
+sandbox_link: "https://github.com/riyaz-ahamed-07/Offline-Candidate-Ranker#reproduction-sandbox"
 
 reproduce_command: "python rank.py --candidates ./candidates.jsonl --out ./submission.csv"
 
@@ -46,7 +49,7 @@ ai_tools_used:
   - "Cursor"
 
 ai_usage_summary: |
-  Used Claude for architectural system design, writing the Python pipeline components, and setting up optimization layers. No candidate data was sent to any external APIs.
+  The human engineer designed the entire system architecture and specified the exact procedural logic (streaming JSONL ingestion, hard title exclusions, experience thresholds, service-only company exclusions, programmatic honeypot heuristics, PyTorch multi-thread and batch-size optimization configs, behavioral signals multipliers, and deterministic tie-breaking). AI tools (Claude and Cursor) were used purely as pair-programming assistants to write the boilerplate Python scripts according to these detailed human instructions.
 
 # ============================================================================
 # Approach summary
