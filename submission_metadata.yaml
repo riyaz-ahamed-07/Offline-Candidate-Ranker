@@ -45,11 +45,11 @@ compute:
 # AI tools declaration
 # ============================================================================
 ai_tools_used:
-  - "Claude"
-  - "Cursor"
+  - "Antigravity"
+  - "NotebookLM"
 
 ai_usage_summary: |
-  The human engineer designed the entire system architecture and specified the exact procedural logic (streaming JSONL ingestion, hard title exclusions, experience thresholds, service-only company exclusions, programmatic honeypot heuristics, PyTorch multi-thread and batch-size optimization configs, behavioral signals multipliers, and deterministic tie-breaking). AI tools (Claude and Cursor) were used purely as pair-programming assistants to write the boilerplate Python scripts according to these detailed human instructions.
+  The human engineer designed the entire system architecture and specified the exact procedural logic (streaming JSONL ingestion, hard title exclusions, experience thresholds, service-only company exclusions, programmatic honeypot heuristics, PyTorch multi-thread and batch-size optimization configs, behavioral signals multipliers, and deterministic tie-breaking). AI tools (Antigravity and NotebookLM) were used purely as pair-programming assistants to write the boilerplate Python scripts according to these detailed human instructions.
 
 # ============================================================================
 # Approach summary
