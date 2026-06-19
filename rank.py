@@ -1,10 +1,26 @@
+import os
 import argparse
 import gzip
 import json
-import os
 import sys
 from datetime import datetime
 from tqdm import tqdm
+
+# Configure environment variables to prevent virtual memory over-allocation and paging crashes on Windows
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+
+import torch
+# Run PyTorch strictly single-threaded to minimize threading overhead and RAM thrashing
+torch.set_num_threads(1)
+torch.set_num_interop_threads(1)
+
+from sentence_transformers import SentenceTransformer
+import torch.nn.functional as F
 
 # List of service/consulting companies (candidates with *only* these in career are excluded)
 SERVICE_COMPANIES = {
@@ -84,96 +100,108 @@ def is_honeypot(candidate, current_date=datetime(2026, 6, 17)):
 
     return False, ""
 
-def process_candidates(candidates_path):
+def process_candidates(candidates_path, model_path):
     print(f"Opening candidate stream from: {candidates_path}")
     
     is_gzip = candidates_path.endswith(".gz")
     open_fn = gzip.open if is_gzip else open
     mode = "rt" if is_gzip else "r"
     
-    total_count = 0
-    title_dropped = 0
-    exp_dropped = 0
-    service_dropped = 0
-    honeypot_dropped = 0
-    survived_count = 0
+    survived_candidates = []
+    candidate_texts = []
     
-    honeypot_reasons = {}
-    
+    # Streaming and filtering
     with open_fn(candidates_path, mode, encoding="utf-8") as f:
         for line in tqdm(f, desc="Ingesting & Filtering", total=100000, unit="lines"):
             if not line.strip():
                 continue
             
-            total_count += 1
             candidate = json.loads(line)
             
-            # 1. Title Filter
+            # Title Filter
             current_title = candidate["profile"].get("current_title", "")
             if current_title in IRRELEVANT_TITLES:
-                title_dropped += 1
                 continue
                 
-            # 2. Experience Filter
+            # Experience Filter
             years_exp = candidate["profile"].get("years_of_experience", 0)
             if not (4.0 <= years_exp <= 15.0):
-                exp_dropped += 1
                 continue
                 
-            # 3. Service Company Filter
+            # Service Company Filter
             history = candidate.get("career_history", [])
             companies = [job.get("company") for job in history if job.get("company")]
             if companies and all(c in SERVICE_COMPANIES for c in companies):
-                service_dropped += 1
                 continue
                 
-            # 4. Honeypot Filter
-            flagged, reason = is_honeypot(candidate)
+            # Honeypot Filter
+            flagged, _ = is_honeypot(candidate)
             if flagged:
-                honeypot_dropped += 1
-                honeypot_reasons[reason] = honeypot_reasons.get(reason, 0) + 1
                 continue
                 
-            # Survival
-            survived_count += 1
+            survived_candidates.append(candidate)
             
-    print("\n" + "="*50)
-    print(" PIPELINE EXECUTION SUMMARY")
-    print("="*50)
-    print(f"Total starting candidates:     {total_count}")
-    print(f"Dropped by Title filter:       {title_dropped}")
-    print(f"Dropped by Experience filter:  {exp_dropped}")
-    print(f"Dropped by Service-only rule:  {service_dropped}")
-    print(f"Dropped by Honeypot filter:    {honeypot_dropped}")
-    print(f"Final candidates survived:     {survived_count}")
-    print("="*50)
-    print(" Honeypot breakdown:")
-    for reason, count in honeypot_reasons.items():
-        print(f"  - {reason:<30}: {count}")
-    print("="*50)
+            headline = candidate["profile"].get("headline", "")
+            summary = candidate["profile"].get("summary", "")
+            skills = [s["name"] for s in candidate.get("skills", [])[:5]]
+            skills_str = ", ".join(skills)
+            
+            jobs_list = [f"{j.get('title')} at {j.get('company')}" for j in history[:2]]
+            jobs_str = ", ".join(jobs_list)
+            
+            text_profile = f"Title: {current_title}. Headline: {headline}. Summary: {summary[:200]}. Skills: {skills_str}. Experience: {jobs_str}."
+            candidate_texts.append(text_profile)
+            
+    print(f"\nSurvived filters: {len(survived_candidates)}")
+    if not survived_candidates:
+        return
+
+    # Load SentenceTransformer model offline
+    print(f"Loading SentenceTransformer model from {model_path}...")
+    model = SentenceTransformer(model_path, local_files_only=True, device="cpu")
+    
+    # Load and encode Job Description
+    jd_text = (
+        "Senior AI Engineer, Founding Team. Production experience with embeddings-based retrieval systems "
+        "(sentence-transformers, OpenAI embeddings, BGE, E5) and vector databases (Pinecone, Weaviate, Qdrant, "
+        "Milvus, OpenSearch, FAISS). Strong Python and code quality. Experience designing evaluation frameworks "
+        "for ranking systems (NDCG, MRR, MAP, A/B testing). Building and shipping end-to-end ranking, search, or "
+        "recommendation systems at product companies."
+    )
+    
+    print("Encoding Job Description...")
+    jd_embedding = model.encode(jd_text, convert_to_tensor=True, device="cpu")
+    
+    print("Encoding candidates...")
+    candidate_embeddings = model.encode(candidate_texts, batch_size=32, convert_to_tensor=True, show_progress_bar=True, device="cpu")
+    
+    print("Computing similarity scores...")
+    similarities = F.cosine_similarity(candidate_embeddings, jd_embedding.unsqueeze(0), dim=1).cpu().tolist()
+    
+    # Print the top 5 matches
+    ranked = list(zip(survived_candidates, similarities))
+    ranked.sort(key=lambda x: -x[1])
+    
+    print("\nTop 5 matches based on raw semantic similarity:")
+    for idx, (cand, score) in enumerate(ranked[:5], 1):
+        print(f"{idx}. ID: {cand['candidate_id']} - Title: {cand['profile'].get('current_title')} - Score: {score:.4f}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Offline Candidate Discovery with Honeypot Filter")
+    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Semantic Similarity Phase")
     parser.add_argument(
         "--candidates",
         type=str,
-        default="./India_runs_data_and_ai_challenge/candidates.jsonl",
-        help="Path to candidates.jsonl or candidates.jsonl.gz"
+        default="./knowledge-base/India_runs_data_and_ai_challenge/candidates.jsonl",
+        help="Path to candidates.jsonl"
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="./models/all-MiniLM-L6-v2",
+        help="Path to local SentenceTransformer model"
     )
     args = parser.parse_args()
-    
-    if not os.path.exists(args.candidates):
-        gz_fallback = args.candidates + ".gz"
-        if os.path.exists(gz_fallback):
-            args.candidates = gz_fallback
-        else:
-            print(f"Error: Candidates file not found at {args.candidates}")
-            sys.exit(1)
-            
-    start_time = datetime.now()
-    process_candidates(args.candidates)
-    end_time = datetime.now()
-    print(f"Ingestion and filtering completed in: {end_time - start_time}")
+    process_candidates(args.candidates, args.model)
 
 if __name__ == "__main__":
     main()
