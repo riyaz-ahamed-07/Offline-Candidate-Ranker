@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Large dataset files
+India_runs_data_and_ai_challenge/candidates.jsonl
+India_runs_data_and_ai_challenge/candidates.jsonl.gz
+
+# Converted binary files
+India_runs_data_and_ai_challenge/*.txt
+
+# Logs
+*.log
+
+# Scratch and temporary IDE folders
+scratch/
+.vscode/
+.idea/
+.gemini/
