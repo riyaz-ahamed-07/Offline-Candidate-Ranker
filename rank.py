@@ -2,6 +2,7 @@ import os
 import argparse
 import gzip
 import json
+import csv
 import sys
 from datetime import datetime
 from tqdm import tqdm
@@ -172,75 +173,100 @@ def generate_reasoning(candidate, final_score):
     )
     return reasoning
 
-def process_candidates(candidates_path, model_path):
+def process_candidates(candidates_path, model_path, output_path):
     print(f"Opening candidate stream from: {candidates_path}")
     
     is_gzip = candidates_path.endswith(".gz")
     open_fn = gzip.open if is_gzip else open
     mode = "rt" if is_gzip else "r"
     
+    total_count = 0
+    title_dropped = 0
+    exp_dropped = 0
+    service_dropped = 0
+    honeypot_dropped = 0
     survived_candidates = []
     candidate_texts = []
     
-    # Streaming and filtering
+    # First Pass: Stream and apply hard filters + honeypot detection
     with open_fn(candidates_path, mode, encoding="utf-8") as f:
         for line in tqdm(f, desc="Ingesting & Filtering", total=100000, unit="lines"):
             if not line.strip():
                 continue
             
+            total_count += 1
             candidate = json.loads(line)
             
-            # Title Filter
+            # 1. Title Filter
             current_title = candidate["profile"].get("current_title", "")
             if current_title in IRRELEVANT_TITLES:
+                title_dropped += 1
                 continue
                 
-            # Experience Filter
+            # 2. Experience Filter
             years_exp = candidate["profile"].get("years_of_experience", 0)
             if not (4.0 <= years_exp <= 15.0):
+                exp_dropped += 1
                 continue
                 
-            # Service Company Filter
+            # 3. Service Company Filter
             history = candidate.get("career_history", [])
             companies = [job.get("company") for job in history if job.get("company")]
             if companies and all(c in SERVICE_COMPANIES for c in companies):
+                service_dropped += 1
                 continue
                 
-            # Honeypot Filter
+            # 4. Honeypot Filter
             flagged, _ = is_honeypot(candidate)
             if flagged:
+                honeypot_dropped += 1
                 continue
                 
+            # Keep candidate and construct compact text profile for encoding
             survived_candidates.append(candidate)
             
             headline = candidate["profile"].get("headline", "")
             summary = candidate["profile"].get("summary", "")
-            skills = [s["name"] for s in candidate.get("skills", [])[:5]]
+            skills = [s["name"] for s in candidate.get("skills", [])[:5]] # Keep first 5 skills
             skills_str = ", ".join(skills)
             
+            # Short representation of career history to minimize memory footprint
             jobs_list = [f"{j.get('title')} at {j.get('company')}" for j in history[:2]]
             jobs_str = ", ".join(jobs_list)
             
             text_profile = f"Title: {current_title}. Headline: {headline}. Summary: {summary[:200]}. Skills: {skills_str}. Experience: {jobs_str}."
             candidate_texts.append(text_profile)
             
-    print(f"\nSurvived filters: {len(survived_candidates)}")
+    print(f"\nIngestion and pre-filtering completed.")
+    print(f"Total processed: {total_count}")
+    print(f"Survived filters: {len(survived_candidates)}")
+    
     if not survived_candidates:
+        print("No candidates survived filtering. Exiting.")
         return
 
     # Load SentenceTransformer model offline
     print(f"Loading SentenceTransformer model from {model_path}...")
     model = SentenceTransformer(model_path, local_files_only=True, device="cpu")
     
-    # Load and encode Job Description
+    # Load and encode the Job Description text
     jd_text = (
         "Senior AI Engineer, Founding Team. Production experience with embeddings-based retrieval systems "
         "(sentence-transformers, OpenAI embeddings, BGE, E5) and vector databases (Pinecone, Weaviate, Qdrant, "
         "Milvus, OpenSearch, FAISS). Strong Python and code quality. Experience designing evaluation frameworks "
         "for ranking systems (NDCG, MRR, MAP, A/B testing). Building and shipping end-to-end ranking, search, or "
-        "recommendation systems at product companies."
+        "recommendation systems at product companies. LLM fine-tuning (LoRA, QLoRA, PEFT), Learning-to-Rank (XGBoost, neural), "
+        "and NLP."
     )
-    
+    jd_path = os.path.join(os.path.dirname(candidates_path), "job_description.txt")
+    if os.path.exists(jd_path):
+        try:
+            with open(jd_path, "r", encoding="utf-8") as f:
+                jd_text = f.read()
+            print("Loaded Job Description from job_description.txt")
+        except Exception:
+            pass
+
     print("Encoding Job Description...")
     jd_embedding = model.encode(jd_text, convert_to_tensor=True, device="cpu")
     
@@ -251,29 +277,46 @@ def process_candidates(candidates_path, model_path):
     similarities = F.cosine_similarity(candidate_embeddings, jd_embedding.unsqueeze(0), dim=1).cpu().tolist()
     
     # Combine scores with behavioral multiplier
-    final_scores = []
+    ranked_list = []
     for idx, candidate in enumerate(survived_candidates):
         sim_score = similarities[idx]
         signals = candidate.get("redrob_signals", {})
         multiplier = get_behavioral_multiplier(signals)
-        final_scores.append(sim_score * multiplier)
+        final_score = sim_score * multiplier
         
-    ranked = list(zip(survived_candidates, final_scores))
-    ranked.sort(key=lambda x: -x[1])
+        ranked_list.append({
+            "candidate_id": candidate["candidate_id"],
+            "score": final_score,
+            "candidate": candidate
+        })
+        
+    # Sort by final_score descending, then by candidate_id ascending for deterministic tie-breaking
+    ranked_list.sort(key=lambda x: (-x["score"], x["candidate_id"]))
     
-    print("\nTop 5 matches with generated reasoning:")
-    for idx, (cand, score) in enumerate(ranked[:5], 1):
-        reasoning = generate_reasoning(cand, score)
-        print(f"{idx}. ID: {cand['candidate_id']} - Score: {score:.4f}")
-        print(f"   Reasoning: {reasoning}")
+    # Select top 100
+    top_100 = ranked_list[:100]
+    
+    # Generate CSV output
+    print(f"Writing top 100 recommendations to {output_path}...")
+    with open(output_path, "w", newline="", encoding="utf-8") as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(["candidate_id", "rank", "score", "reasoning"])
+        for rank_idx, item in enumerate(top_100, 1):
+            cand_id = item["candidate_id"]
+            score = item["score"]
+            candidate_obj = item["candidate"]
+            reasoning = generate_reasoning(candidate_obj, score)
+            writer.writerow([cand_id, rank_idx, round(score, 6), reasoning])
+            
+    print("Execution complete!")
 
 def main():
-    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Reasoning Engine Phase")
+    parser = argparse.ArgumentParser(description="Offline Candidate Discovery & Ranking System")
     parser.add_argument(
         "--candidates",
         type=str,
         default="./knowledge-base/India_runs_data_and_ai_challenge/candidates.jsonl",
-        help="Path to candidates.jsonl"
+        help="Path to candidates.jsonl or candidates.jsonl.gz"
     )
     parser.add_argument(
         "--model",
@@ -281,8 +324,37 @@ def main():
         default="./models/all-MiniLM-L6-v2",
         help="Path to local SentenceTransformer model"
     )
+    parser.add_argument(
+        "--out",
+        type=str,
+        default="./team_xxx.csv",
+        help="Output CSV file path"
+    )
     args = parser.parse_args()
-    process_candidates(args.candidates, args.model)
+    
+    if not os.path.exists(args.candidates):
+        gz_fallback = args.candidates + ".gz"
+        if os.path.exists(gz_fallback):
+            args.candidates = gz_fallback
+        else:
+            # Try searching in local directory or fall back to knowledge base location
+            kb_fallback = "./knowledge-base/India_runs_data_and_ai_challenge/candidates.jsonl"
+            if os.path.exists(kb_fallback):
+                args.candidates = kb_fallback
+            elif os.path.exists(kb_fallback + ".gz"):
+                args.candidates = kb_fallback + ".gz"
+            else:
+                print(f"Error: Candidates file not found at {args.candidates}")
+                sys.exit(1)
+                
+    if not os.path.exists(args.model):
+        print(f"Error: Model directory not found at {args.model}")
+        sys.exit(1)
+        
+    start_time = datetime.now()
+    process_candidates(args.candidates, args.model, args.out)
+    end_time = datetime.now()
+    print(f"Total pipeline execution time: {end_time - start_time}")
 
 if __name__ == "__main__":
     main()
