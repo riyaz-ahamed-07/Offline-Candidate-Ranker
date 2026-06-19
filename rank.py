@@ -7,17 +7,17 @@ import sys
 from datetime import datetime
 from tqdm import tqdm
 
-# Configure environment variables to prevent virtual memory over-allocation and paging crashes on Windows
+# Configure environment variables to optimize CPU threading
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "6"
+os.environ["MKL_NUM_THREADS"] = "6"
+os.environ["OPENBLAS_NUM_THREADS"] = "6"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "6"
+os.environ["NUMEXPR_NUM_THREADS"] = "6"
 
 import torch
-# Run PyTorch strictly single-threaded to minimize threading overhead and RAM thrashing
-torch.set_num_threads(1)
+# Run PyTorch with 6 threads for fast CPU inference without system lag
+torch.set_num_threads(6)
 torch.set_num_interop_threads(1)
 
 from sentence_transformers import SentenceTransformer
@@ -226,7 +226,6 @@ def process_candidates(candidates_path, model_path, output_path):
             survived_candidates.append(candidate)
             
             headline = candidate["profile"].get("headline", "")
-            summary = candidate["profile"].get("summary", "")
             skills = [s["name"] for s in candidate.get("skills", [])[:5]] # Keep first 5 skills
             skills_str = ", ".join(skills)
             
@@ -234,7 +233,7 @@ def process_candidates(candidates_path, model_path, output_path):
             jobs_list = [f"{j.get('title')} at {j.get('company')}" for j in history[:2]]
             jobs_str = ", ".join(jobs_list)
             
-            text_profile = f"Title: {current_title}. Headline: {headline}. Summary: {summary[:200]}. Skills: {skills_str}. Experience: {jobs_str}."
+            text_profile = f"Title: {current_title}. Headline: {headline}. Skills: {skills_str}. Experience: {jobs_str}."
             candidate_texts.append(text_profile)
             
     print(f"\nIngestion and pre-filtering completed.")
@@ -271,7 +270,7 @@ def process_candidates(candidates_path, model_path, output_path):
     jd_embedding = model.encode(jd_text, convert_to_tensor=True, device="cpu")
     
     print("Encoding candidates...")
-    candidate_embeddings = model.encode(candidate_texts, batch_size=32, convert_to_tensor=True, show_progress_bar=True, device="cpu")
+    candidate_embeddings = model.encode(candidate_texts, batch_size=128, convert_to_tensor=True, show_progress_bar=True, device="cpu")
     
     print("Computing similarity scores...")
     similarities = F.cosine_similarity(candidate_embeddings, jd_embedding.unsqueeze(0), dim=1).cpu().tolist()
