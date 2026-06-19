@@ -148,6 +148,30 @@ def get_behavioral_multiplier(signals, current_date=datetime(2026, 6, 17)):
 
     return response_mult * activity_mult * otw_mult * notice_mult * trust_mult * comp_mult
 
+def generate_reasoning(candidate, final_score):
+    """
+    Generate factual, personalized 1-2 sentence description explaining the fit.
+    """
+    profile = candidate.get("profile", {})
+    title = profile.get("current_title", "Software Engineer")
+    years_exp = profile.get("years_of_experience", 0.0)
+
+    skills = [s["name"] for s in candidate.get("skills", [])]
+    ai_keywords = {"Machine Learning", "Deep Learning", "NLP", "Natural Language Processing", "Embeddings", "PyTorch", "TensorFlow", "Search", "Ranking", "Recommendation", "Vector"}
+    matched_skills = [s for s in skills if any(k.lower() in s.lower() for k in ai_keywords)]
+
+    signals = candidate.get("redrob_signals", {})
+    response_rate = int(signals.get("recruiter_response_rate", 0) * 100)
+    notice = signals.get("notice_period_days", 0)
+
+    skills_phrase = f"skilled in {', '.join(matched_skills[:3])}" if matched_skills else f"skilled in {', '.join(skills[:3])}"
+
+    reasoning = (
+        f"Experienced {title} with {years_exp:.1f} years of experience, {skills_phrase}. "
+        f"Strong fit with {response_rate}% recruiter response rate and a {notice}-day notice period."
+    )
+    return reasoning
+
 def process_candidates(candidates_path, model_path):
     print(f"Opening candidate stream from: {candidates_path}")
     
@@ -237,12 +261,14 @@ def process_candidates(candidates_path, model_path):
     ranked = list(zip(survived_candidates, final_scores))
     ranked.sort(key=lambda x: -x[1])
     
-    print("\nTop 5 matches after behavioral multiplier scoring:")
+    print("\nTop 5 matches with generated reasoning:")
     for idx, (cand, score) in enumerate(ranked[:5], 1):
-        print(f"{idx}. ID: {cand['candidate_id']} - Title: {cand['profile'].get('current_title')} - Final Score: {score:.4f}")
+        reasoning = generate_reasoning(cand, score)
+        print(f"{idx}. ID: {cand['candidate_id']} - Score: {score:.4f}")
+        print(f"   Reasoning: {reasoning}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Behavioral Scoring Phase")
+    parser = argparse.ArgumentParser(description="Offline Candidate Matching - Reasoning Engine Phase")
     parser.add_argument(
         "--candidates",
         type=str,
