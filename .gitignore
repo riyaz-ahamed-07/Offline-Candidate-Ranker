@@ -22,3 +22,11 @@ scratch/
 .vscode/
 .idea/
 .gemini/
+
+# Models and Output CSVs
+models/
+*.csv
+
+# Knowledge base
+knowledge-base/
+
