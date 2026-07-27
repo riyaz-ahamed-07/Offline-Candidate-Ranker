@@ -1,5 +1,4 @@
 # Intelligent Candidate Discovery & Ranking System
-## "India Runs by Redrob AI" Hackathon — Track 1 (The Data & AI Challenge)
 
 This repository contains the complete, reproduction-ready pipeline for screening, filtering, scoring, and ranking **100,000 candidate profiles** to find the top **100 best-fit candidates** for a **Founding Senior AI Engineer** role at Redrob AI.
 
